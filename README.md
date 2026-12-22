@@ -24,6 +24,8 @@ npm install && npm run dev        # http://localhost:3000, entre com a chave
 
 Guarde a `CDP_MASTER_KEY`: sem ela, as credenciais das fontes não podem ser recuperadas.
 
+Depois de atualizar o código, rode `cargo run -- migrate` e `npm install` de novo.
+
 ## Testar
 
 ```sh

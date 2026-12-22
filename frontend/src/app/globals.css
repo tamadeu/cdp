@@ -1,45 +1,76 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/hanken-grotesk";
 
+@custom-variant dark (&:is(.dark *));
+
+/* Azul-petróleo é a cor do produto. Cada tipo de fonte tem uma cor fixa (--source-*),
+   usada em todas as telas para mostrar de onde veio um dado. */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0); --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0); --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0); --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.5 0 0);
-  --accent: oklch(0.97 0 0); --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0); --input: oklch(0.922 0 0); --ring: oklch(0.708 0 0);
+  color-scheme: light;
+  --radius: 0.5rem;
+  --background: #ffffff; --foreground: #14232b;
+  --card: #ffffff; --card-foreground: #14232b;
+  --popover: #ffffff; --popover-foreground: #14232b;
+  --primary: #0b5f70; --primary-foreground: #ffffff;
+  --secondary: #eaf0f2; --secondary-foreground: #14232b;
+  --muted: #f1f5f6; --muted-foreground: #55676f;
+  --accent: #e6eff1; --accent-foreground: #14232b;
+  --destructive: #c3302f;
+  --border: #dce4e7; --input: #cfd9dd; --ring: #4d92a1;
+  --chart-1: #14788c;
+  --source-vtex: #257de0; --source-guru: #f47230; --source-sap_b1: #00b894; --source-csv: #7b8b92;
+  --sidebar: #f3f7f8; --sidebar-foreground: #2b3d46;
+  --sidebar-primary: #0b5f70; --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #dfeaed; --sidebar-accent-foreground: #0b4653;
+  --sidebar-border: #dce4e7; --sidebar-ring: #4d92a1;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(0.145 0 0); --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0); --card-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0); --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0); --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0); --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0); --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%); --input: oklch(1 0 0 / 15%); --ring: oklch(0.556 0 0);
-  }
+.dark {
+  color-scheme: dark;
+  --background: #10191e; --foreground: #e8eff1;
+  --card: #162228; --card-foreground: #e8eff1;
+  --popover: #1a272e; --popover-foreground: #e8eff1;
+  --primary: #57b8c9; --primary-foreground: #06232a;
+  --secondary: #22323a; --secondary-foreground: #e8eff1;
+  --muted: #1d2b32; --muted-foreground: #9db0b8;
+  --accent: #22343c; --accent-foreground: #e8eff1;
+  --destructive: #f0706c;
+  --border: #293a43; --input: #344851; --ring: #4d92a1;
+  --chart-1: #3ea3b6;
+  --source-vtex: #338ced; --source-guru: #e76624; --source-sap_b1: #00a888; --source-csv: #8a9aa1;
+  --sidebar: #0c1418; --sidebar-foreground: #c3d0d5;
+  --sidebar-primary: #57b8c9; --sidebar-primary-foreground: #06232a;
+  --sidebar-accent: #1c2c33; --sidebar-accent-foreground: #e8eff1;
+  --sidebar-border: #223139; --sidebar-ring: #4d92a1;
 }
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 3px); --radius-md: calc(var(--radius) - 1px);
+  --radius-lg: calc(var(--radius) + 1px); --radius-xl: calc(var(--radius) + 3px);
   --color-background: var(--background); --color-foreground: var(--foreground);
   --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary); --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border); --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  body { @apply bg-background text-foreground; }
+  body { @apply bg-background font-sans text-foreground; }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

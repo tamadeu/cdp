@@ -3,18 +3,21 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { SESSION_COOKIE, apiSend, request } from "@/lib/api";
+import { SESSION_COOKIE, apiGet, apiSend, request, type CustomerPage } from "@/lib/api";
 
-export type FormState = { error?: string } | undefined;
+export type FormState = { error?: string; ok?: boolean } | undefined;
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
 
 export async function login(_: FormState, form: FormData): Promise<FormState> {
   const key = text(form, "key");
-  if (!/^cdp_[0-9a-f]{64}$/.test(key)) return { error: "Chave inválida." };
+  if (!key.startsWith("cdp_")) {
+    return { error: "Essa não é a chave de acesso. Ela começa com cdp_ e aparece ao criar a empresa." };
+  }
+  if (!/^cdp_[0-9a-f]{64}$/.test(key)) return { error: "A chave está incompleta. Copie todos os 68 caracteres." };
   const response = await request("/v1/me", key).catch(() => null);
   if (!response) return { error: "A API não respondeu. Tente de novo em instantes." };
-  if (!response.ok) return { error: response.status === 401 ? "Chave inválida." : "Erro na API." };
+  if (!response.ok) return { error: response.status === 401 ? "Nenhuma empresa usa essa chave." : "Erro na API." };
   (await cookies()).set(SESSION_COOKIE, key, {
     httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 7,
   });
@@ -34,25 +37,34 @@ export async function createVtexSource(_: FormState, form: FormData): Promise<Fo
     start_date: start ? `${start}T00:00:00-03:00` : null,
   });
   if (error) return { error };
-  redirect("/sources");
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
 
-export async function syncNow(id: string) {
+export async function syncNow(id: string): Promise<FormState> {
   const error = await apiSend("POST", `/v1/sources/${encodeURIComponent(id)}/sync`);
-  if (error) throw new Error(error);
+  if (error) return { error };
   revalidatePath("/sources");
+  return { ok: true };
 }
 
-export async function decideReview(id: number, merge: boolean) {
+export async function decideReview(id: number, merge: boolean): Promise<FormState> {
   const error = await apiSend("POST", `/v1/reviews/${Number(id)}`, { merge });
-  // Outra pessoa pode ter decidido antes; a lista atualizada mostra isso.
-  if (error && error !== "não encontrado") throw new Error(error);
-  revalidatePath("/reviews");
+  revalidatePath("/", "layout");
+  if (error === "não encontrado") return { error: "Essa revisão já foi decidida." };
+  return error ? { error } : { ok: true };
 }
 
-export async function saveRule(field: string, form: FormData) {
-  const chosen = form.getAll("source").map(String).filter(Boolean);
-  const error = await apiSend("PUT", "/v1/field-rules", { field, source_ids: [...new Set(chosen)] });
-  if (error) throw new Error(error);
+export async function saveRule(field: string, sourceIds: string[]): Promise<FormState> {
+  const error = await apiSend("PUT", "/v1/field-rules", { field, source_ids: sourceIds });
+  if (error) return { error };
   revalidatePath("/rules");
+  return { ok: true };
+}
+
+export async function searchCustomers(q: string) {
+  const term = q.trim();
+  if (term.length < 2) return [];
+  const { items } = await apiGet<CustomerPage>(`/v1/customers?${new URLSearchParams({ q: term })}`);
+  return items.slice(0, 6).map((c) => ({ id: c.id, name: c.fields.name ?? "Sem nome", email: c.fields.email ?? "" }));
 }

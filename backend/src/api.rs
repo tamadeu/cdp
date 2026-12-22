@@ -17,6 +17,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/v1/me", get(me))
+        .route("/v1/overview", get(overview))
         .route("/v1/sources", get(list_sources).post(create_source))
         .route("/v1/sources/{id}/sync", post(sync_now))
         .route("/v1/customers", get(list_customers))
@@ -44,16 +45,53 @@ impl FromRequestParts<AppState> for Tenant {
 
 async fn me(State(s): State<AppState>, Tenant(t): Tenant) -> ApiResult {
     let mut tx = tenant_tx(&s.pool, t).await?;
-    let name: String = sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1")
+    let (name, open_reviews): (String, i64) = sqlx::query_as(
+        "SELECT name, (SELECT count(*) FROM match_reviews WHERE tenant_id = $1 AND status = 'open')
+           FROM tenants WHERE id = $1")
         .bind(t).fetch_one(&mut *tx).await?;
-    Ok(Json(json!({ "name": name })))
+    Ok(Json(json!({ "name": name, "open_reviews": open_reviews })))
+}
+
+/// Números da página inicial. Meses no fuso de São Paulo, inclusive os sem venda.
+async fn overview(State(s): State<AppState>, Tenant(t): Tenant) -> ApiResult {
+    let mut tx = tenant_tx(&s.pool, t).await?;
+    let row: Value = sqlx::query_scalar(
+        "WITH links AS (SELECT customer_id, profile_id FROM identity_links WHERE tenant_id = $1 AND ended_at IS NULL),
+         per_customer AS (SELECT l.customer_id, count(DISTINCT p.source_id) AS sources, count(*) AS profiles
+             FROM links l JOIN source_profiles p ON p.tenant_id = $1 AND p.id = l.profile_id GROUP BY 1),
+         paid AS (SELECT * FROM paid_orders WHERE tenant_id = $1 AND occurred_at >= now() - interval '13 months'),
+         months AS (SELECT generate_series(date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo') - interval '11 months',
+                      date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo'), interval '1 month') AS m),
+         recent AS (SELECT count(*) AS orders, coalesce(sum(amount_cents), 0) AS amount_cents,
+                      count(DISTINCT customer_id) AS buyers FROM paid WHERE occurred_at >= now() - interval '30 days'),
+         previous AS (SELECT count(*) AS orders, coalesce(sum(amount_cents), 0) AS amount_cents,
+                      count(DISTINCT customer_id) AS buyers FROM paid
+                       WHERE occurred_at >= now() - interval '60 days' AND occurred_at < now() - interval '30 days')
+         SELECT jsonb_build_object(
+           'customers', (SELECT count(*) FROM per_customer),
+           'profiles', (SELECT coalesce(sum(profiles), 0) FROM per_customer),
+           'multi_source', (SELECT count(*) FROM per_customer WHERE sources > 1),
+           'email_consent', (SELECT count(*) FROM customer_consents WHERE tenant_id = $1 AND channel = 'email' AND granted),
+           'completeness', (SELECT jsonb_object_agg(f, (SELECT count(DISTINCT l.customer_id) FROM links l
+                JOIN profile_fields p ON p.tenant_id = $1 AND p.profile_id = l.profile_id AND p.field = f))
+                FROM unnest(ARRAY['name','cpf','email','phone']) f),
+           'last_30_days', (SELECT to_jsonb(recent) FROM recent),
+           'previous_30_days', (SELECT to_jsonb(previous) FROM previous),
+           'months', (SELECT jsonb_agg(jsonb_build_object('month', to_char(m, 'YYYY-MM'), 'orders', o, 'amount_cents', a) ORDER BY m)
+              FROM (SELECT m, count(p.id) AS o, coalesce(sum(p.amount_cents), 0) AS a FROM months
+                 LEFT JOIN paid p ON date_trunc('month', p.occurred_at AT TIME ZONE 'America/Sao_Paulo') = m GROUP BY m) x))")
+        .bind(t).fetch_one(&mut *tx).await?;
+    Ok(Json(row))
 }
 
 async fn list_sources(State(s): State<AppState>, Tenant(t): Tenant) -> ApiResult {
     let mut tx = tenant_tx(&s.pool, t).await?;
     let rows: Value = sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'kind', s.kind, 'name', s.name,
-                  'next_run', q.run_after, 'last_run', to_jsonb(r) - 'tenant_id') ORDER BY s.name), '[]')
+                  'next_run', q.run_after, 'last_run', to_jsonb(r) - 'tenant_id',
+                  'runs', (SELECT coalesce(jsonb_agg(to_jsonb(h) - 'tenant_id' ORDER BY h.id DESC), '[]')
+                    FROM (SELECT * FROM sync_runs h WHERE h.tenant_id = s.tenant_id AND h.source_id = s.id
+                           ORDER BY h.id DESC LIMIT 10) h)) ORDER BY s.name), '[]')
            FROM sources s
            LEFT JOIN sync_queue q ON q.tenant_id = s.tenant_id AND q.source_id = s.id
            LEFT JOIN LATERAL (SELECT * FROM sync_runs r WHERE r.tenant_id = s.tenant_id AND r.source_id = s.id
@@ -108,6 +146,12 @@ struct CustomerQuery {
     q: String,
     #[serde(default)]
     page: i64,
+    /// Só clientes presentes neste tipo de fonte (vtex, guru...).
+    #[serde(default)]
+    source: String,
+    /// Só quem aceita receber e-mail.
+    #[serde(default)]
+    email_consent: bool,
 }
 
 async fn list_customers(State(s): State<AppState>, Tenant(t): Tenant, Query(p): Query<CustomerQuery>) -> ApiResult {
@@ -116,17 +160,25 @@ async fn list_customers(State(s): State<AppState>, Tenant(t): Tenant, Query(p): 
     let digits: String = term.chars().filter(char::is_ascii_digit).collect();
     let digits = if term.chars().any(|c| c.is_alphabetic() || c == '@') { String::new() } else { digits };
     let mut tx = tenant_tx(&s.pool, t).await?;
-    let mut rows: Vec<Value> = sqlx::query_scalar(
+    let rows: Vec<Value> = sqlx::query_scalar(
         "WITH page AS (
-           SELECT c.id, c.created_at FROM customers c
+           SELECT c.id, c.created_at, count(*) OVER () AS total FROM customers c
             WHERE c.tenant_id = $1
               AND EXISTS (SELECT 1 FROM identity_links l WHERE l.tenant_id = $1 AND l.customer_id = c.id
                 AND l.ended_at IS NULL AND ($2 = '' OR EXISTS (
                   SELECT 1 FROM profile_fields f WHERE f.tenant_id = $1 AND f.profile_id = l.profile_id
                      AND ((f.field IN ('name','email') AND strpos(lower(f.value), $2) > 0)
                        OR (f.field IN ('cpf','phone') AND $3 <> '' AND strpos(f.value, $3) > 0)))))
+              AND ($6 = '' OR EXISTS (SELECT 1 FROM identity_links l
+                JOIN source_profiles sp ON sp.tenant_id = $1 AND sp.id = l.profile_id
+                JOIN sources s ON s.tenant_id = $1 AND s.id = sp.source_id
+                WHERE l.tenant_id = $1 AND l.customer_id = c.id AND l.ended_at IS NULL AND s.kind = $6))
+              AND (NOT $7 OR EXISTS (SELECT 1 FROM customer_consents k WHERE k.tenant_id = $1
+                AND k.customer_id = c.id AND k.channel = 'email' AND k.granted))
             ORDER BY c.created_at DESC, c.id LIMIT $4 OFFSET $5)
-         SELECT jsonb_build_object('id', p.id,
+         SELECT jsonb_build_object('id', p.id, 'total', p.total,
+             'totals', (SELECT jsonb_build_object('orders', count(*), 'amount_cents', coalesce(sum(amount_cents), 0),
+                          'last_order', max(occurred_at)) FROM paid_orders o WHERE o.tenant_id = $1 AND o.customer_id = p.id),
              'fields', (SELECT coalesce(jsonb_object_agg(field, value), '{}') FROM customer_fields f
                          WHERE f.tenant_id = $1 AND f.customer_id = p.id),
              'sources', (SELECT coalesce(jsonb_agg(DISTINCT s.kind), '[]') FROM identity_links l
@@ -134,11 +186,11 @@ async fn list_customers(State(s): State<AppState>, Tenant(t): Tenant, Query(p): 
                            JOIN sources s ON s.tenant_id = $1 AND s.id = sp.source_id
                           WHERE l.tenant_id = $1 AND l.customer_id = p.id AND l.ended_at IS NULL))
            FROM page p ORDER BY p.created_at DESC, p.id")
-        .bind(t).bind(&term).bind(&digits).bind(PAGE_SIZE + 1).bind(p.page.clamp(0, 100_000) * PAGE_SIZE)
+        .bind(t).bind(&term).bind(&digits).bind(PAGE_SIZE).bind(p.page.clamp(0, 100_000) * PAGE_SIZE)
+        .bind(&p.source).bind(p.email_consent)
         .fetch_all(&mut *tx).await?;
-    let has_more = rows.len() as i64 > PAGE_SIZE;
-    rows.truncate(PAGE_SIZE as usize);
-    Ok(Json(json!({ "items": rows, "has_more": has_more })))
+    let total = rows.first().map_or(0, |r| r["total"].as_i64().unwrap_or(0));
+    Ok(Json(json!({ "items": rows, "total": total, "page_size": PAGE_SIZE })))
 }
 
 async fn get_customer(State(s): State<AppState>, Tenant(t): Tenant, Path(id): Path<Uuid>) -> ApiResult {
@@ -150,17 +202,15 @@ async fn get_customer(State(s): State<AppState>, Tenant(t): Tenant, Path(id): Pa
                         FROM customer_fields f WHERE f.tenant_id = $1 AND f.customer_id = $2),
            'consents', (SELECT coalesce(jsonb_agg(to_jsonb(k) - 'tenant_id' - 'customer_id' ORDER BY channel), '[]')
                         FROM customer_consents k WHERE k.tenant_id = $1 AND k.customer_id = $2),
-           'profiles', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'source', s.name,
+           'profiles', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'source', s.name, 'kind', s.kind,
                           'external_id', p.external_id, 'rule', l.rule, 'linked_at', l.linked_at,
                           'fields', (SELECT coalesce(jsonb_object_agg(field, value), '{}') FROM profile_fields f
                                       WHERE f.tenant_id = $1 AND f.profile_id = p.id)) ORDER BY l.id), '[]')
                         FROM links l JOIN source_profiles p ON p.tenant_id = $1 AND p.id = l.profile_id
                         JOIN sources s ON s.tenant_id = $1 AND s.id = p.source_id),
-           'totals', (SELECT jsonb_build_object('orders', count(*), 'amount_cents', coalesce(sum(e.amount_cents), 0))
-                        FROM links l JOIN events e ON e.tenant_id = $1 AND e.profile_id = l.profile_id
-                       WHERE e.type = 'order_paid' AND NOT EXISTS (SELECT 1 FROM events x
-                         WHERE x.tenant_id = $1 AND x.type = 'order_canceled'
-                           AND x.dedup_key = replace(e.dedup_key, 'order_paid:', 'order_canceled:'))),
+           'totals', (SELECT jsonb_build_object('orders', count(*), 'amount_cents', coalesce(sum(amount_cents), 0),
+                          'first_order', min(occurred_at), 'last_order', max(occurred_at))
+                        FROM paid_orders o WHERE o.tenant_id = $1 AND o.customer_id = $2),
            'events', (SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY occurred_at DESC), '[]') FROM (
                         SELECT e.id, e.type, e.occurred_at, e.amount_cents, e.properties
                           FROM links l JOIN events e ON e.tenant_id = $1 AND e.profile_id = l.profile_id

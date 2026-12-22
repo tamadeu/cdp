@@ -1,40 +1,29 @@
-import { saveRule } from "@/app/actions";
-import { PageTitle } from "@/components/page-title";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { SlidersHorizontalIcon } from "lucide-react";
+import { Page } from "@/components/page";
+import { RulesTable } from "@/components/rules-table";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { apiGet, type Source } from "@/lib/api";
-import { label } from "@/lib/format";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { apiGet, getSources } from "@/lib/api";
+
+export const metadata: Metadata = { title: "Regras" };
 
 export default async function Rules() {
-  const [sources, rules] = await Promise.all([
-    apiGet<Source[]>("/v1/sources"), apiGet<Partial<Record<string, string[]>>>("/v1/field-rules"),
-  ]);
+  const [sources, rules] = await Promise.all([getSources(), apiGet<Partial<Record<string, string[]>>>("/v1/field-rules")]);
   return (
-    <>
-      <PageTitle title="Regras" hint="Quando as fontes discordam, vale a de maior prioridade. Sem prioridade, vale o dado mais recente." />
-      {sources.length === 0 && <p className="text-sm text-muted-foreground">Conecte uma fonte antes de definir regras.</p>}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {sources.length > 0 && ["name", "cpf", "email", "phone"].map((field) => (
-          <Card key={field}>
-            <CardHeader><CardTitle>{label(field)}</CardTitle></CardHeader>
-            <CardContent>
-              <form key={rules[field]?.join()} action={saveRule.bind(null, field)} className="grid gap-3">
-                {sources.map((_, i) => (
-                  <label key={i} className="grid gap-1 text-sm">
-                    <span className="text-muted-foreground">{i + 1}ª prioridade</span>
-                    <select name="source" defaultValue={rules[field]?.[i] ?? ""}
-                      className="h-9 rounded-md border border-input bg-background px-2 text-base sm:text-sm">
-                      <option value="">Mais recente</option>
-                      {sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
-                  </label>
-                ))}
-                <Button variant="outline" className="justify-self-start">Salvar</Button>
-              </form>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    </>
+    <Page title="Regras" description="Quando as fontes discordam, vale a primeira opção que tiver o dado. As mudanças são salvas na hora e valem para todos os clientes.">
+      {sources.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon"><SlidersHorizontalIcon /></EmptyMedia>
+            <EmptyTitle>Conecte uma fonte primeiro</EmptyTitle>
+            <EmptyDescription>As regras escolhem entre as fontes conectadas.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent><Button asChild><Link href="/sources">Ir para Fontes</Link></Button></EmptyContent>
+        </Empty>
+      ) : <Card className="overflow-hidden py-0"><RulesTable sources={sources} rules={rules} /></Card>}
+    </Page>
   );
 }

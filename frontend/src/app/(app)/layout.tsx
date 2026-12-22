@@ -1,27 +1,14 @@
-import { logout } from "@/app/actions";
-import { NavLink } from "@/components/nav-link";
-import { Button } from "@/components/ui/button";
-import { apiGet } from "@/lib/api";
+import { cookies } from "next/headers";
+import { AppSidebar } from "@/components/app-sidebar";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { getMe } from "@/lib/api";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const me = await apiGet<{ name: string }>("/v1/me");
+  const [me, jar] = await Promise.all([getMe(), cookies()]);
   return (
-    <>
-      <header className="border-b">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 px-4 py-2">
-          <span className="font-semibold">{me.name}</span>
-          <form action={logout} className="ml-auto sm:order-last">
-            <Button variant="ghost" size="sm">Sair</Button>
-          </form>
-          <nav className="flex w-full gap-1 overflow-x-auto sm:w-auto">
-            <NavLink href="/">Clientes</NavLink>
-            <NavLink href="/sources">Fontes</NavLink>
-            <NavLink href="/reviews">Revisões</NavLink>
-            <NavLink href="/rules">Regras</NavLink>
-          </nav>
-        </div>
-      </header>
-      <main className="mx-auto grid max-w-5xl gap-6 px-4 py-6">{children}</main>
-    </>
+    <SidebarProvider defaultOpen={jar.get("sidebar_state")?.value !== "false"}>
+      <AppSidebar company={me.name} openReviews={me.open_reviews} />
+      <SidebarInset className="min-w-0">{children}</SidebarInset>
+    </SidebarProvider>
   );
 }

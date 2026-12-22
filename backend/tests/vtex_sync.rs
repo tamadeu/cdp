@@ -127,10 +127,20 @@ async fn full_flow() {
     let field = |n: &str| maria["fields"].as_array().unwrap().iter().find(|f| f["field"] == n).unwrap()["value"].clone();
     assert_eq!(field("email"), "maria@novo.com");
     assert_eq!(field("phone"), "+5511987654321");
-    assert_eq!(maria["totals"], json!({ "orders": 2, "amount_cents": 31980 }));
+    assert_eq!((&maria["totals"]["orders"], &maria["totals"]["amount_cents"]), (&json!(2), &json!(31980)));
     assert_eq!(maria["consents"][0]["granted"], true);
     let (_, reviews) = api_a.get("/v1/reviews").await;
     assert_eq!(reviews.as_array().unwrap().len(), 1);
+
+    // Visão geral e filtros.
+    let (_, o) = api_a.get("/v1/overview").await;
+    assert_eq!((&o["customers"], &o["email_consent"], &o["completeness"]["phone"]), (&json!(2), &json!(1), &json!(1)));
+    assert_eq!(o["last_30_days"], json!({ "orders": 1, "amount_cents": 15990, "buyers": 1 }));
+    assert_eq!(o["months"].as_array().unwrap().len(), 12);
+    assert_eq!(o["months"].as_array().unwrap().iter().map(|m| m["orders"].as_i64().unwrap()).sum::<i64>(), 2);
+    assert_eq!(api_a.get("/v1/customers?email_consent=true&source=vtex").await.1["total"], 1);
+    assert_eq!(api_a.get("/v1/customers?source=guru").await.1["total"], 0);
+    assert_eq!(api_b.get("/v1/overview").await.1["customers"], 0);
 
     // Outra empresa não enxerga nem altera nada.
     assert_eq!(api_b.get("/v1/customers").await.1["items"], json!([]));
@@ -147,7 +157,7 @@ async fn full_flow() {
     assert!(worker::run_next(&state).await.unwrap());
     assert_eq!(fake.lock().unwrap().details, 1);
     let (_, maria) = api_a.get(&format!("/v1/customers/{id}")).await;
-    assert_eq!(maria["totals"], json!({ "orders": 1, "amount_cents": 15990 }));
+    assert_eq!((&maria["totals"]["orders"], &maria["totals"]["amount_cents"]), (&json!(1), &json!(15990)));
 
     // Cadastro antigo não sobrescreve o novo.
     let scope = Scope { tenant: a, source: source_id };
